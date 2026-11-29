@@ -112,12 +112,7 @@ object JavalinSetup {
                     }
                 }
 
-                config.bundledPlugins.enableCors { cors ->
-                    cors.addRule {
-                        it.allowCredentials = true
-                        it.reflectClientOrigin = true
-                    }
-                }
+                config.routes.before { ctx -> applySecurityHeaders(ctx) }
 
                 config.routes.defineCore()
                 config.routes.apiBuilder {
@@ -184,6 +179,65 @@ object JavalinSetup {
         )
     }
 
+    private val loopbackHosts = setOf("localhost", "127.0.0.1", "[::1]", "::1")
+
+    private fun hostOnly(hostAndPort: String): String =
+        if (hostAndPort.startsWith("[")) {
+            hostAndPort.substringBefore("]") + "]"
+        } else {
+            hostAndPort.substringBefore(":")
+        }.lowercase()
+
+    /**
+     * A browser page may only talk to the API from the server's own host (any port) or from this machine (a dev server
+     * or a locally running client). A page of any other site gets no CORS headers, so it can neither read responses nor
+     * use the visitor's cookie or the open local server (authMode NONE) behind their back.
+     */
+    private fun isAllowedOrigin(
+        origin: String,
+        ctx: Context,
+    ): Boolean {
+        val originHost =
+            runCatching {
+                URI(origin)
+                    .host
+                    ?.let { if (it.contains(':')) "[$it]" else it }
+                    ?.lowercase()
+            }.getOrNull() ?: return false
+        return originHost in loopbackHosts || originHost == hostOnly(ctx.host() ?: "")
+    }
+
+    private fun applySecurityHeaders(ctx: Context) {
+        ctx.header("X-Content-Type-Options", "nosniff")
+        ctx.header("Referrer-Policy", "same-origin")
+        ctx.header("X-Frame-Options", "SAMEORIGIN")
+        if (isSecureRequest(ctx)) {
+            ctx.header("Strict-Transport-Security", "max-age=31536000")
+        }
+
+        val origin = ctx.header("Origin") ?: return
+        ctx.header("Vary", "Origin")
+        if (!isAllowedOrigin(origin, ctx)) {
+            return
+        }
+        ctx.header("Access-Control-Allow-Origin", origin)
+        ctx.header("Access-Control-Allow-Credentials", "true")
+        if (ctx.method() == HandlerType.OPTIONS) {
+            ctx.header(
+                "Access-Control-Allow-Methods",
+                ctx.header("Access-Control-Request-Method") ?: "GET, POST, PUT, PATCH, DELETE",
+            )
+            ctx.header("Access-Control-Allow-Headers", ctx.header("Access-Control-Request-Headers") ?: "*")
+            ctx.header("Access-Control-Max-Age", "600")
+            ctx.status(204)
+            ctx.skipRemainingHandlers()
+        }
+    }
+
+    // behind a reverse proxy the connection to the server is plain http, the proxy says what the browser used
+    private fun isSecureRequest(ctx: Context): Boolean =
+        ctx.scheme() == "https" || ctx.header("X-Forwarded-Proto").equals("https", ignoreCase = true)
+
     fun RoutesConfig.defineCore() {
         val loginPath = ServerSubpath.maybeAddAsPrefix("/login.html")
 
@@ -206,10 +260,10 @@ object JavalinSetup {
             val password = ctx.formParam("pass")
             val user = username?.let { u -> password?.let { p -> suwayomi.tachidesk.server.user.UserManager.authenticate(u, p) } }
             val isConfigValid =
-                !username.isNullOrEmpty() &&
-                    !password.isNullOrEmpty() &&
-                    username == serverConfig.authUsername.value &&
-                    password == serverConfig.authPassword.value
+                username != null &&
+                    password != null &&
+                    suwayomi.tachidesk.server.user.UserManager
+                        .configLoginMatches(username, password)
             val isValid = user != null || isConfigValid
 
             if (isValid) {
@@ -228,7 +282,7 @@ object JavalinSetup {
                             maxAge = 30 * 86400,
                             path = "/",
                             sameSite = io.javalin.http.SameSite.LAX,
-                            secure = false,
+                            secure = isSecureRequest(ctx),
                             isHttpOnly = false,
                         ),
                     )

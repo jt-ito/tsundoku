@@ -20,11 +20,13 @@ import suwayomi.tachidesk.server.serverConfig
 import suwayomi.tachidesk.server.user.model.UserDataClass
 import suwayomi.tachidesk.server.user.model.UserTable
 import suwayomi.tachidesk.server.user.model.toDataClass
+import java.security.MessageDigest
 
 object UserManager {
     val USERNAME_REGEX = Regex("^[a-zA-Z0-9._-]{3,32}$")
-    const val MIN_PASSWORD_LENGTH = 4
+    const val MIN_PASSWORD_LENGTH = 8
     const val MAX_PASSWORD_LENGTH = 128
+    private const val DUMMY_SALT = "AAAAAAAAAAAAAAAAAAAAAA=="
 
     fun validateUsername(username: String) {
         val trimmed = username.trim()
@@ -50,7 +52,24 @@ object UserManager {
         }
     }
 
+    /** Checks a login. Repeated failures for a username lock it out for a while ([LoginThrottle]). */
     fun authenticate(username: String, password: String): UserDataClass? {
+        val key = username.trim().lowercase()
+        if (LoginThrottle.isLocked(key)) {
+            return null
+        }
+        val user = verifyCredentials(username, password)
+        if (user != null) LoginThrottle.succeeded(key) else LoginThrottle.failed(key)
+        return user
+    }
+
+    fun configLoginMatches(username: String, password: String): Boolean =
+        username.isNotEmpty() &&
+            password.isNotEmpty() &&
+            MessageDigest.isEqual(username.toByteArray(), serverConfig.authUsername.value.toByteArray()) &&
+            MessageDigest.isEqual(password.toByteArray(), serverConfig.authPassword.value.toByteArray())
+
+    private fun verifyCredentials(username: String, password: String): UserDataClass? {
         val trimmed = username.trim()
         if (trimmed.length !in 2..64 || password.length > MAX_PASSWORD_LENGTH || password.isEmpty()) {
             return null
@@ -72,19 +91,32 @@ object UserManager {
                 } else if (row != null) {
                     val salt = row[UserTable.salt]
                     val hash = row[UserTable.passwordHash]
-                    if (PasswordHasher.verifyPassword(password, salt, hash)) {
+                    if (LoginThrottle.verifyCached(username, password, hash) { PasswordHasher.verifyPassword(password, salt, hash) }) {
                         val userId = row[UserTable.id].value
                         val now = System.currentTimeMillis()
+                        // an older, cheaper hash is replaced now that the password is known
+                        val upgraded =
+                            if (PasswordHasher.needsRehash(hash)) {
+                                PasswordHasher.generateSalt().let { newSalt -> newSalt to PasswordHasher.hashPassword(password, newSalt) }
+                            } else {
+                                null
+                            }
                         UserTable.update({ UserTable.id eq userId }) {
                             it[lastLoginAt] = now
+                            if (upgraded != null) {
+                                it[UserTable.salt] = upgraded.first
+                                it[UserTable.passwordHash] = upgraded.second
+                            }
                         }
                         UserTable.toDataClass(row).copy(lastLoginAt = now)
                     } else {
                         null
                     }
                 } else {
+                    // same work as for a real account, so the response time does not tell which usernames exist
+                    PasswordHasher.hashPassword(password, DUMMY_SALT)
                     // Fallback to serverConfig for bootstrap/legacy admin
-                    if (username == serverConfig.authUsername.value && password == serverConfig.authPassword.value) {
+                    if (configLoginMatches(username, password)) {
                         UserDataClass(
                             id = 1,
                             username = username,
@@ -99,7 +131,7 @@ object UserManager {
             }
         } catch (_: Exception) {
             // DB not ready or migration running
-            if (username == serverConfig.authUsername.value && password == serverConfig.authPassword.value) {
+            if (configLoginMatches(username, password)) {
                 UserDataClass(
                     id = 1,
                     username = username,
