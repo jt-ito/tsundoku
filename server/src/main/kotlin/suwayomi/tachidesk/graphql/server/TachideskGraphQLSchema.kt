@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import suwayomi.tachidesk.graphql.directives.RequireAuthDirectiveWiring
 import suwayomi.tachidesk.graphql.mutations.BackupMutation
 import suwayomi.tachidesk.graphql.mutations.CategoryMutation
+import suwayomi.tachidesk.graphql.mutations.ChallengeSolverMutation
 import suwayomi.tachidesk.graphql.mutations.ChapterMutation
 import suwayomi.tachidesk.graphql.mutations.DownloadMutation
 import suwayomi.tachidesk.graphql.mutations.ExtensionMutation
@@ -41,6 +42,7 @@ import suwayomi.tachidesk.graphql.mutations.UserMutation
 import suwayomi.tachidesk.graphql.mutations.WebviewMutation
 import suwayomi.tachidesk.graphql.queries.BackupQuery
 import suwayomi.tachidesk.graphql.queries.CategoryQuery
+import suwayomi.tachidesk.graphql.queries.ChallengeSolverQuery
 import suwayomi.tachidesk.graphql.queries.ChapterQuery
 import suwayomi.tachidesk.graphql.queries.DownloadQuery
 import suwayomi.tachidesk.graphql.queries.ExtensionQuery
@@ -106,6 +108,7 @@ object GraphQLSchemaProvider {
                     listOf(
                         TopLevelObject(BackupQuery()),
                         TopLevelObject(CategoryQuery()),
+                        TopLevelObject(ChallengeSolverQuery()),
                         TopLevelObject(ChapterQuery()),
                         TopLevelObject(DownloadQuery()),
                         TopLevelObject(ExtensionQuery()),
@@ -126,6 +129,7 @@ object GraphQLSchemaProvider {
                     listOf(
                         TopLevelObject(BackupMutation()),
                         TopLevelObject(CategoryMutation()),
+                        TopLevelObject(ChallengeSolverMutation()),
                         TopLevelObject(ChapterMutation()),
                         TopLevelObject(DownloadMutation()),
                         TopLevelObject(ExtensionMutation()),

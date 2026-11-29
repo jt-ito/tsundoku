@@ -309,20 +309,39 @@ fun applicationSetup() {
         } else {
             // make sure the user config file is up-to-date
             GlobalConfigManager.updateUserConfig {
+                // the migrated document is what gets written, so it has to be the result
                 try {
                     migrateConfig(this, it)
                 } catch (e: Throwable) {
                     logger.error(e) { "Failed to migrate config" }
                     shutdownApp(ExitCode.ConfigMigrationFailure)
+                    this
                 }
-
-                this
             }
         }
     } catch (e: Exception) {
         logger.error(e) { "Exception while creating initial server.conf" }
         shutdownApp(ExitCode.SetupConfFileFailed)
     }
+
+    // an old `flareSolverrEnabled` that arrives without a file to migrate (the FLARESOLVERR_ENABLED env var of a new
+    // container, an old client) still means FlareSolverr
+    if (serverConfig.challengeSolver.value == suwayomi.tachidesk.graphql.types.ChallengeSolver.OFF &&
+        serverConfig.flareSolverrEnabled.value
+    ) {
+        serverConfig.challengeSolver.value = suwayomi.tachidesk.graphql.types.ChallengeSolver.FLARESOLVERR
+    }
+
+    // downloads, starts and updates the selected challenge solver (FlareSolverr or Byparr)
+    suwayomi.tachidesk.global.impl.solver.ChallengeSolverManager
+        .start()
+
+    // the old on/off setting follows the solver choice, for clients that still read it (after the migration above, which
+    // reads it)
+    serverConfig.subscribeTo(
+        serverConfig.challengeSolver,
+        { solver -> serverConfig.flareSolverrEnabled.value = solver != suwayomi.tachidesk.graphql.types.ChallengeSolver.OFF },
+    )
 
     // copy local source icon
     try {

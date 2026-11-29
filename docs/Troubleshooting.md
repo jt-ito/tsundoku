@@ -67,7 +67,7 @@ Solution:
 
 - `java.io.IOException: Failed to connect to localhost/[0:0:0:0:0:0:0:1]:8191`
 
-You have configured Flaresolverr by enabling the `server.flareSolverrEnabled` setting, but Flaresolverr is not installed and/or running.
+You have configured Flaresolverr by choosing it in the `server.challengeSolver` setting, but Flaresolverr is not installed and/or running.
 
 Solutions:
 - Install Flaresolverr if you haven't already (see previous section). Then ensure it is running (Windows: do not close the console window!).

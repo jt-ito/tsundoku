@@ -33,11 +33,14 @@ services:
       # Authentication is on by default. Only if you really want no login:
       # - AUTH_MODE=none
 
-      # FlareSolverr (recommended) solves Cloudflare challenges that block some sources.
-      # You need to run FlareSolverr yourself, for example as another service in this file
-      # (image ghcr.io/flaresolverr/flaresolverr); it is not part of tsundoku. Then enable these:
-      # - FLARESOLVERR_ENABLED=true
+      # A Cloudflare solver (FLARESOLVERR or BYPARR) gets past the checks that block some sources. Run it as another
+      # service in this file (image ghcr.io/flaresolverr/flaresolverr or ghcr.io/thephaseless/byparr) and give its address:
+      # - CHALLENGE_SOLVER=FLARESOLVERR
       # - FLARESOLVERR_URL=http://flaresolverr:8191
+      # or let tsundoku download and run it inside this container (x64; several hundred MB into /data, kept up to date;
+      # there is also a button for this in the Server settings):
+      # - CHALLENGE_SOLVER=FLARESOLVERR
+      # - CHALLENGE_SOLVER_MANAGED=true
 
       # The interface. CUSTOM (the default in this image) serves the tsundoku-WebUI that is built into the image:
       # recommended. WebUI downloads Suwayomi's own WebUI instead, which is not the tsundoku one. Any other

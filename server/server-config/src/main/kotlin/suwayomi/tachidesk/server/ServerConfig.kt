@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.onEach
 import org.jetbrains.exposed.v1.core.SortOrder
 import suwayomi.tachidesk.graphql.types.AuthMode
 import suwayomi.tachidesk.graphql.types.CbzMediaType
+import suwayomi.tachidesk.graphql.types.ChallengeSolver
 import suwayomi.tachidesk.graphql.types.DatabaseType
 import suwayomi.tachidesk.graphql.types.DownloadConversion
 import suwayomi.tachidesk.graphql.types.KoreaderSyncChecksumMethod
@@ -509,12 +510,62 @@ class ServerConfig(
         excludeFromBackup = true,
     )
 
+    // Deprecated: kept in step with `challengeSolver != OFF` for older clients, see ConfigMigration.kt
     val flareSolverrEnabled: MutableStateFlow<Boolean> by BooleanSetting(
         protoNumber = 43,
         group = SettingGroup.CLOUDFLARE,
         privacySafe = true,
         defaultValue = false,
         excludeFromBackup = true,
+    )
+
+    val challengeSolver: MutableStateFlow<ChallengeSolver> by EnumSetting(
+        protoNumber = 98,
+        group = SettingGroup.CLOUDFLARE,
+        privacySafe = true,
+        defaultValue = ChallengeSolver.OFF,
+        enumClass = ChallengeSolver::class,
+        typeInfo = SettingsRegistry.PartialTypeInfo(imports = listOf("suwayomi.tachidesk.graphql.types.ChallengeSolver")),
+        excludeFromBackup = true,
+        description = "Solves Cloudflare checks automatically: FlareSolverr or Byparr (only one at a time)",
+    )
+
+    val challengeSolverAutoUpdate: MutableStateFlow<Boolean> by BooleanSetting(
+        protoNumber = 100,
+        group = SettingGroup.CLOUDFLARE,
+        privacySafe = true,
+        defaultValue = true,
+        excludeFromBackup = true,
+        description = "Update the FlareSolverr or Byparr that the server downloaded when a new version is out",
+    )
+
+    val challengeSolverManaged: MutableStateFlow<Boolean> by BooleanSetting(
+        protoNumber = 101,
+        group = SettingGroup.CLOUDFLARE,
+        privacySafe = true,
+        defaultValue = false,
+        excludeFromBackup = true,
+        description = "The server downloads, starts and updates the challenge solver itself. Off (default): you run it, at the address of FlareSolverr / Byparr",
+    )
+
+    val challengeSolverPort: MutableStateFlow<Int> by IntSetting(
+        protoNumber = 102,
+        group = SettingGroup.CLOUDFLARE,
+        privacySafe = true,
+        defaultValue = 8191,
+        min = 1,
+        max = 65535,
+        excludeFromBackup = true,
+        description = "The port the challenge solver that the server runs listens on (on this machine only)",
+    )
+
+    val byparrUrl: MutableStateFlow<String> by StringSetting(
+        protoNumber = 99,
+        group = SettingGroup.CLOUDFLARE,
+        privacySafe = false,
+        defaultValue = "http://localhost:8191",
+        excludeFromBackup = true,
+        description = "Address of Byparr. Both default to port 8191: when running both, give one of them another port",
     )
 
     val flareSolverrUrl: MutableStateFlow<String> by StringSetting(

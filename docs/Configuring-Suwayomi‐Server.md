@@ -213,21 +213,27 @@ server.localSourcePath = ""
 
 ### Cloudflare bypass
 ```
-server.flareSolverrEnabled = false
+server.challengeSolver = "OFF" # OFF, FLARESOLVERR or BYPARR
+server.challengeSolverManaged = false
+server.challengeSolverPort = 8191
+server.challengeSolverAutoUpdate = true
+server.byparrUrl = "http://localhost:8191"
 server.flareSolverrUrl = "http://localhost:8191"
 server.flareSolverrTimeout = 60 # time in seconds
 server.flareSolverrSessionName = "suwayomi"
 server.flareSolverrSessionTtl = 15 # time in minutes
 server.flareSolverrAsResponseFallback = false
 ```
-- `server.flareSolverrEnabled = false` controls if Suwayomi attempts to connect to FlareSolverr if a CloudFlare challenge is detected.
+- `server.challengeSolver = "OFF"` chooses the program that solves CloudFlare challenges: `OFF`, `FLARESOLVERR` or `BYPARR` (only one at a time). It replaces `server.flareSolverrEnabled`, which is kept in step with it (an old file with `flareSolverrEnabled = true` becomes `FLARESOLVERR`).
+- `server.challengeSolverManaged = false`: choosing a solver means you run it yourself, at the address below. `true` (the Server settings have a "Download and set up" button for it): the server downloads the chosen solver into the data folder (`solvers/<name>/<version>`), runs it on this machine and keeps it running. FlareSolverr is a download of about 380 MB (Windows and Linux x64); Byparr is set up with `uv` (Python 3.14, its packages and its browser). Nothing is downloaded when something already answers on the port.
+- `server.challengeSolverPort = 8191` is the port the solver that the server runs listens on (on this machine only; with `challengeSolverManaged = true`).
+- `server.challengeSolverAutoUpdate = true` installs a new version when there is one (checked every 12 hours) and deletes the old one. With `false`, update it from the About page.
+- `server.byparrUrl = "http://localhost:8191"` is the address of a Byparr that you run yourself. Both programs default to port 8191: when running both, give one of them another port. Byparr has no sessions and cannot solve POST requests, so the session settings below only apply to FlareSolverr.
 - `server.flareSolverrUrl = "http://localhost:8191"` sets the address where Suwayomi attempts to connect to FlareSolverr. The instance needs to run and be accessible from the server where Suwayomi is running for CloudFlare bypass to work.
 - `server.flareSolverrTimeout = 60` sets the timeout to wait for FlareSolverr to solve a given challenge in seconds.
 - `server.flareSolverrSessionName = "suwayomi"` sets the session name that FlareSolverr should use. Tells FlareSolverr which set of cookies to use.
 - `server.flareSolverrSessionTtl = 15` sets the time for how long sessions in FlareSolverr should live in minutes. After this time, FlareSolverr will forget cookies.
 - `server.flareSolverrAsResponseFallback = false` allows Suwayomi to use the contents of the request that FlareSolverr received in case Suwayomi sees a CloudFlare challenge but FlareSolverr does not (which prevents it from solving the challenge).
-
-**Note:** Byparr is a popular alternative to FlareSolverr. It uses the same API schema as FlareSolverr, so you can also configure the address of a Byparr instance in `server.flareSolverrUrl`.
 
 **Note:** The example [docker-compose.yml file](https://github.com/Suwayomi/Suwayomi-Server-docker/blob/main/docker-compose.yml) contains everything you need to get started with Suwayomi+Byparr.
 

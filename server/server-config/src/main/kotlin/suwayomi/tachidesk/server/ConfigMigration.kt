@@ -77,5 +77,14 @@ fun migrateConfig(
         }
     }
 
+    // `flareSolverrEnabled` became the `challengeSolver` choice: carry an enabled FlareSolverr over once
+    // (the old flag follows the choice from then on, so "enabled while the choice is OFF" only comes from an old file)
+    val legacyEnabled = runCatching { config.getBoolean("server.flareSolverrEnabled") }.getOrDefault(false)
+    val currentChoice = runCatching { config.getString("server.challengeSolver") }.getOrNull()
+    if (legacyEnabled && (currentChoice == null || currentChoice.equals("OFF", ignoreCase = true))) {
+        logger.info { "Migrating flareSolverrEnabled = true to challengeSolver = FLARESOLVERR" }
+        updatedConfig = updatedConfig.withValue("server.challengeSolver", "FLARESOLVERR".toConfig("internal").getValue("internal"))
+    }
+
     return updatedConfig
 }

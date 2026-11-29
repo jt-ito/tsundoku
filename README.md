@@ -85,7 +85,8 @@ Or use the [docker-compose.yml](docker-compose.yml). Images: `jteaito/tsundoku` 
 | `TZ` | time zone, for example `Europe/Berlin` |
 | `AUTH_USERNAME`, `AUTH_PASSWORD` | create the admin account on first start and skip the `/setup` page |
 | `DATABASE` | `h2` (default), `postgres` (built in) or `external`, see [Database](#database-h2-built-in-postgresql-and-the-migration-page) |
-| `FLARESOLVERR_ENABLED`, `FLARESOLVERR_URL` | use a FlareSolverr you run yourself |
+| `CHALLENGE_SOLVER` | `OFF` (default), `FLARESOLVERR` or `BYPARR`: gets past Cloudflare checks, using one you run at `FLARESOLVERR_URL` / `BYPARR_URL` |
+| `CHALLENGE_SOLVER_MANAGED`, `CHALLENGE_SOLVER_PORT`, `CHALLENGE_SOLVER_AUTO_UPDATE` | `CHALLENGE_SOLVER_MANAGED=true` (default `false`) lets the server download and run the solver itself on this port (default `8191`) and update it; the Server settings have a button for it |
 | `KCEF_ENABLED` | `false` turns the WebView off if it does not start on your host |
 
 **Good to know**
@@ -182,7 +183,7 @@ For containers, environment variables set the matching setting and **win over `s
 | Web interface | `WEB_UI_ENABLED`, `WEB_UI_FLAVOR`, `WEB_UI_CHANNEL`, `WEB_UI_UPDATE_INTERVAL` |
 | Downloads and sources | `DOWNLOAD_AS_CBZ`, `DOWNLOAD_CONVERSIONS`, `EXTENSION_STORES`, `MAX_SOURCES_IN_PARALLEL` |
 | Updates and backups | `UPDATE_INTERVAL`, `BACKUP_TIME`, `BACKUP_INTERVAL`, `BACKUP_TTL`, `AUTO_BACKUP_INCLUDE_MANGA`, `AUTO_BACKUP_INCLUDE_CATEGORIES`, `AUTO_BACKUP_INCLUDE_CHAPTERS`, `AUTO_BACKUP_INCLUDE_TRACKING`, `AUTO_BACKUP_INCLUDE_HISTORY`, `AUTO_BACKUP_INCLUDE_CLIENT_DATA`, `AUTO_BACKUP_INCLUDE_SERVER_SETTINGS` |
-| FlareSolverr | `FLARESOLVERR_ENABLED`, `FLARESOLVERR_URL`, `FLARESOLVERR_TIMEOUT`, `FLARESOLVERR_SESSION_NAME`, `FLARESOLVERR_SESSION_TTL`, `FLARESOLVERR_RESPONSE_AS_FALLBACK` |
+| Cloudflare solver | `CHALLENGE_SOLVER`, `CHALLENGE_SOLVER_MANAGED`, `CHALLENGE_SOLVER_PORT`, `CHALLENGE_SOLVER_AUTO_UPDATE`, `BYPARR_URL`, `FLARESOLVERR_ENABLED` (old: same as `CHALLENGE_SOLVER=FLARESOLVERR`), `FLARESOLVERR_URL`, `FLARESOLVERR_TIMEOUT`, `FLARESOLVERR_SESSION_NAME`, `FLARESOLVERR_SESSION_TTL`, `FLARESOLVERR_RESPONSE_AS_FALLBACK` |
 | Database | `DATABASE` (Docker only: `h2`, `postgres`, `external`), `DATABASE_TYPE`, `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `USE_EMBEDDED_POSTGRES`, `USE_HIKARI_CONNECTION_POOL` |
 | WebView | `KCEF_ENABLED` |
 
@@ -215,8 +216,10 @@ services:
       # (migrate that one on the /database page instead). DATABASE=postgres is the short form of these two lines.
       - DATABASE_TYPE=POSTGRESQL
       - USE_EMBEDDED_POSTGRES=true
-      # FlareSolverr: a separate service you run yourself
-      - FLARESOLVERR_ENABLED=true
+      # A Cloudflare solver. FLARESOLVERR or BYPARR: here it is a separate service you run yourself (an address on
+      # another machine or container is used as it is). Without FLARESOLVERR_URL the server downloads FlareSolverr into
+      # /data and runs it inside this container (x64 only; the first start downloads several hundred MB).
+      - CHALLENGE_SOLVER=FLARESOLVERR
       - FLARESOLVERR_URL=http://flaresolverr:8191
 volumes:
   tsundoku-data:

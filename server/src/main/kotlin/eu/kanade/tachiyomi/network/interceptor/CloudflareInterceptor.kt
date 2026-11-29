@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.network.interceptor
 
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.POST
 import eu.kanade.tachiyomi.network.awaitSuccess
@@ -24,6 +25,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import suwayomi.tachidesk.global.impl.solver.ChallengeSolverManager
+import suwayomi.tachidesk.graphql.types.ChallengeSolver
 import suwayomi.tachidesk.server.serverConfig
 import uy.kohesive.injekt.injectLazy
 import java.io.IOException
@@ -60,9 +63,15 @@ class CloudflareInterceptor(
                 "${network.cookieStore.get(originalRequest.url).any { it.name in COOKIE_NAMES }}"
         }
 
-        if (!serverConfig.flareSolverrEnabled.value) {
-            throw IOException("Cloudflare bypass currently disabled")
+        val solver = serverConfig.challengeSolver.value
+        if (solver == ChallengeSolver.OFF) {
+            throw IOException(
+                "${originalRequest.url.host} is protected by Cloudflare and the server could not get past it: " +
+                    "the Cloudflare bypass is turned off. Turn on a challenge solver (FlareSolverr or Byparr) in the server " +
+                    "settings and run it.",
+            )
         }
+        val solverName = CFClearance.nameOf(solver)
 
         logger.debug { "Cloudflare anti-bot is on, CloudflareInterceptor is kicking in..." }
 
@@ -73,7 +82,21 @@ class CloudflareInterceptor(
             resolveCloudflare(chain, originalRequest, originalResponse, flareResponseFallback)
         } catch (e: Exception) {
             // Because OkHttp's enqueue only handles IOExceptions, wrap the exception so that we don't crash the entire app
-            throw IOException(e)
+            val host = originalRequest.url.host
+            val http = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<HttpException>().firstOrNull()
+            val isUnreachable = generateSequence<Throwable>(e) { it.cause }.any { it is java.net.ConnectException }
+            val isUnsolved = e.cause is CFClearance.CloudflareBypassException || e is CFClearance.CloudflareBypassException
+            val reason =
+                when {
+                    isUnreachable -> "$solverName is not reachable (is it running at ${CFClearance.urlOf(solver)}?)"
+                    isUnsolved -> "$solverName could not solve the challenge"
+                    // Byparr answers a failure with 408 (timed out) or 502 (could not reach the site) and no JSON status
+                    http?.code == 408 -> "$solverName timed out while solving the challenge"
+                    http?.code == 502 -> "$solverName could not reach the site"
+                    http != null -> "$solverName answered with an error (HTTP ${http.code})"
+                    else -> e.message ?: e.javaClass.simpleName
+                }
+            throw IOException("$host is protected by Cloudflare and the server could not get past it: $reason", e)
         }
     }
 
@@ -111,11 +134,11 @@ class CloudflareInterceptor(
                 }
             }
 
-            logger.debug { "Calling FlareSolverr for host $host" }
+            logger.debug { "Calling ${CFClearance.nameOf(serverConfig.challengeSolver.value)} for host $host" }
             try {
                 val flareResponse =
                     runBlocking {
-                        CFClearance.resolveWithFlareSolver(originalRequest, !flareResponseFallback)
+                        CFClearance.resolveWithSolver(originalRequest, !flareResponseFallback)
                     }
 
                 val cloudflareDetected =
@@ -316,25 +339,42 @@ object CFClearance {
         val version: String,
     )
 
-    suspend fun resolveWithFlareSolver(
+    fun nameOf(solver: ChallengeSolver): String =
+        when (solver) {
+            ChallengeSolver.BYPARR -> "Byparr"
+            else -> "FlareSolverr"
+        }
+
+    // the address of the solver the server runs itself, or the one the user gave
+    fun urlOf(solver: ChallengeSolver): String = ChallengeSolverManager.baseUrl(solver)
+
+    /** Asks the selected solver (FlareSolverr or Byparr, which speaks the same `/v1` API) to get past the challenge. */
+    suspend fun resolveWithSolver(
         originalRequest: Request,
         onlyCookies: Boolean,
     ): FlareSolverResponse {
+        val solver = serverConfig.challengeSolver.value
+        val isByparr = solver == ChallengeSolver.BYPARR
+        // Byparr would load the page with a plain GET and report success: say so instead of returning a wrong page
+        if (isByparr && originalRequest.method == "POST") {
+            throw IllegalStateException("Byparr cannot solve POST requests, use FlareSolverr for this site")
+        }
         val timeout = serverConfig.flareSolverrTimeout.value.seconds
         return with(json) {
             mutex.withLock {
                 client.value
                     .newCall(
                         POST(
-                            url = serverConfig.flareSolverrUrl.value.removeSuffix("/") + "/v1",
+                            url = urlOf(solver).removeSuffix("/") + "/v1",
                             body =
                                 Json
                                     .encodeToString(
                                         FlareSolverRequest(
                                             "request.${originalRequest.method.lowercase()}",
                                             originalRequest.url.toString(),
-                                            session = serverConfig.flareSolverrSessionName.value,
-                                            sessionTtlMinutes = serverConfig.flareSolverrSessionTtl.value,
+                                            // Byparr has no sessions
+                                            session = if (isByparr) null else serverConfig.flareSolverrSessionName.value,
+                                            sessionTtlMinutes = if (isByparr) null else serverConfig.flareSolverrSessionTtl.value,
                                             cookies =
                                                 network.cookieStore
                                                     .get(originalRequest.url)
@@ -373,7 +413,12 @@ object CFClearance {
             logger.debug { "Cloudflare challenge failed to resolve" }
             throw CloudflareBypassException()
         } else {
-            setUserAgent(flareSolverResponse.solution.userAgent)
+            // Byparr may leave the user agent empty: keep the current one then rather than sending a blank header
+            val userAgent =
+                flareSolverResponse.solution.userAgent.ifBlank { originalRequest.header("User-Agent").orEmpty() }
+            if (flareSolverResponse.solution.userAgent.isNotBlank()) {
+                setUserAgent(userAgent)
+            }
             val cookies =
                 flareSolverResponse.solution.cookies
                     .map { cookie ->
@@ -410,10 +455,10 @@ object CFClearance {
 
             return buildRequestWithStoredCookies(
                 request = originalRequest,
-                userAgent = flareSolverResponse.solution.userAgent,
+                userAgent = userAgent,
             )
         }
     }
 
-    private class CloudflareBypassException : Exception()
+    class CloudflareBypassException : Exception()
 }
