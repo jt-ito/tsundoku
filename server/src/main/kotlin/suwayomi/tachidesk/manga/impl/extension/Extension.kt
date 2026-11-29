@@ -373,6 +373,12 @@ object Extension {
         isExternal: Boolean = false,
         isUpdate: Boolean = false,
         fetchPackage: suspend () -> ExtensionPackage,
+    ): String = installExtensionPackage(isExternal, isUpdate, fetchPackage).also { ExtensionChanges.notifyIfChanged() }
+
+    private suspend fun installExtensionPackage(
+        isExternal: Boolean,
+        isUpdate: Boolean,
+        fetchPackage: suspend () -> ExtensionPackage,
     ): String {
         val extPackage = fetchPackage()
         val metadata = extPackage.metadata
@@ -787,6 +793,8 @@ object Extension {
 
             tryToDeleteFile(getJarPath(extensionRecord))
         }
+
+        ExtensionChanges.notifyIfChanged()
     }
 
     suspend fun updateExtension(pkgName: String): String {

@@ -82,6 +82,7 @@ class TachideskGraphQLServer(
         private fun getGraphQLObject(): GraphQL =
             GraphQL
                 .newGraphQL(runBlocking { GraphQLSchemaProvider.getSchema() })
+                .instrumentation(DataChanges.Instrumentation())
                 .queryExecutionStrategy(AsyncExecutionStrategy(exceptionHandler))
                 .mutationExecutionStrategy(AsyncExecutionStrategy(exceptionHandler))
                 .subscriptionExecutionStrategy(FlowSubscriptionExecutionStrategy(exceptionHandler))

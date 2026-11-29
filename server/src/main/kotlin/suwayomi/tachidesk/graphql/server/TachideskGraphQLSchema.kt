@@ -63,7 +63,9 @@ import suwayomi.tachidesk.graphql.server.primitives.GraphQLCursor
 import suwayomi.tachidesk.graphql.server.primitives.GraphQLDurationAsString
 import suwayomi.tachidesk.graphql.server.primitives.GraphQLLongAsString
 import suwayomi.tachidesk.graphql.server.primitives.GraphQLUpload
+import suwayomi.tachidesk.graphql.subscriptions.DataChangedSubscription
 import suwayomi.tachidesk.graphql.subscriptions.DownloadSubscription
+import suwayomi.tachidesk.graphql.subscriptions.ExtensionSubscription
 import suwayomi.tachidesk.graphql.subscriptions.InfoSubscription
 import suwayomi.tachidesk.graphql.subscriptions.SyncSubscription
 import suwayomi.tachidesk.graphql.subscriptions.UpdateSubscription
@@ -150,7 +152,9 @@ object GraphQLSchemaProvider {
                     ),
                 subscriptions =
                     listOf(
+                        TopLevelObject(DataChangedSubscription()),
                         TopLevelObject(DownloadSubscription()),
+                        TopLevelObject(ExtensionSubscription()),
                         TopLevelObject(InfoSubscription()),
                         TopLevelObject(SyncSubscription()),
                         TopLevelObject(UpdateSubscription()),

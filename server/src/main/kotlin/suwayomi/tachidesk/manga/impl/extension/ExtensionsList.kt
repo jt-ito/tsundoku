@@ -56,6 +56,7 @@ object ExtensionsList {
 
         updateExtensionDatabase(allExtensions)
         lastFetchedExtensions = allExtensions
+        ExtensionChanges.notifyIfChanged()
         return allExtensions
     }
 
