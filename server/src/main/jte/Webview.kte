@@ -643,14 +643,40 @@
         const reverseToggle = document.getElementById('reverseScroll');
         const origTitle = document.title;
         const params = new URLSearchParams(window.location.search);
-        const token = params.get('token');
+        const TOKEN_KEY = 'tsundoku_webview_token';
+        let token = params.get('token');
         if (token) {
+            // kept for this tab only, so the page can load itself again after the connection dropped (see below)
+            try { window.sessionStorage.setItem(TOKEN_KEY, token); } catch (e) {}
             // the token only has to get to the socket, do not leave it in the address bar and the history
             params.delete('token');
             const rest = params.toString();
             window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+        } else {
+            try { token = window.sessionStorage.getItem(TOKEN_KEY); } catch (e) {}
         }
+
+        // A phone drops the connection whenever the page is in the background, the screen locks or the signal is lost,
+        // and the page used to stay dead ("connection closed (code 1006)"). It now loads itself again (the address it
+        // shows is kept in the hash), a few times with growing pauses, and once more when it comes back to the front.
+        const RETRY_KEY = 'tsundoku_webview_retries';
+        const MAX_RETRIES = 5;
+        const readRetries = () => {
+            try { return Number(window.sessionStorage.getItem(RETRY_KEY)) || 0; } catch (e) { return 0; }
+        };
+        const writeRetries = (count) => {
+            try { window.sessionStorage.setItem(RETRY_KEY, String(count)); } catch (e) {}
+        };
+        let reconnectTimer = null;
+        const scheduleReconnect = () => {
+            const retries = readRetries();
+            if (reconnectTimer !== null || retries >= MAX_RETRIES) return;
+            writeRetries(retries + 1);
+            document.getElementById('message').textContent = 'Connection lost, reconnecting…';
+            reconnectTimer = setTimeout(() => window.location.reload(), Math.min(1000 * Math.pow(2, retries), 15000));
+        };
         let currentRenderId = 0;
+        let takenOver = false;
         // whether a smooth scroll step was sent, that no frame was displayed for yet (see "smoothScrollTick")
         let awaitingScrollFrame = false;
 
@@ -736,6 +762,12 @@
                 // we pass the token as the subprotocol, which is widely considered the best solution to passing tokens
                 // browsers don't support setting custom headers for WebSockets...
                 const socket = await connectWs(socketUrl, token);
+                // a connection that stays up is not a failing one: the next drop starts counting from zero again
+                setTimeout(() => writeRetries(0), 30000);
+                // a little traffic now and then keeps phones' connections (and any proxy in between) from being dropped as idle
+                setInterval(() => {
+                    if (socket.readyState === WebSocket.OPEN) socket.send('{"type":"ping"}');
+                }, 20000);
 
                 urlInput.disabled = false;
                 goButton.disabled = false;
@@ -956,6 +988,8 @@
                         case "copy":
                             copy(obj.content);
                             break;
+                        case "pong":
+                            break;
                         default:
                             console.warn("Unknown event", obj.type)
                             break;
@@ -971,6 +1005,21 @@
                         messageDiv.classList.add('error');
                     }
                     document.body.classList.add('disconnected');
+                    // the server only serves one browser: when another window took over, do not fight for it
+                    if (e.code === 1001 && /other client/i.test(e.reason || '')) {
+                        takenOver = true;
+                        messageDiv.textContent = 'The WebView was opened in another window';
+                    } else {
+                        scheduleReconnect();
+                    }
+                });
+
+                // back at the front after the phone slept: the connection is most likely gone, start again
+                document.addEventListener('visibilitychange', () => {
+                    if (document.visibilityState === 'visible' && socket.readyState !== WebSocket.OPEN && !takenOver) {
+                        writeRetries(0);
+                        window.location.reload();
+                    }
                 });
 
                 socket.addEventListener('error', e => {
@@ -1586,6 +1635,8 @@
                 messageDiv.textContent = "${MR.strings.label_error.localized(locale)}: " + (e.message || e.reason || e);
                 messageDiv.classList.add('error');
                 console.error(e);
+                // a close event (not "Unauthorized", the login dialog handles that)
+                if (e && e.code !== undefined && e.code !== 1011) scheduleReconnect();
             }
         })();
     </script>

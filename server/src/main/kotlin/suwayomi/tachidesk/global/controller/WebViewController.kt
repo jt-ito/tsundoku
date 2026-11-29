@@ -181,13 +181,18 @@ object WebViewController {
     fun webviewWS(ws: WsConfig) {
         ws.onConnect { ctx ->
             ctx.getAttribute(Attribute.TachideskUser).requireUser()
+            logger.info { "WebView socket connected (${ctx.sessionId()}, origin ${ctx.header("Origin")})" }
             WebView.addClient(ctx)
         }
         ws.onMessage { ctx ->
             WebView.handleRequest(ctx)
         }
         ws.onClose { ctx ->
+            logger.info { "WebView socket closed (${ctx.sessionId()}): code ${ctx.status()}, reason ${ctx.reason()}" }
             WebView.removeClient(ctx)
+        }
+        ws.onError { ctx ->
+            logger.info { "WebView socket error (${ctx.sessionId()}): ${ctx.error()}" }
         }
     }
 }

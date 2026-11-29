@@ -81,6 +81,13 @@ object JavalinSetup {
 
                 // config.registerPlugin(OpenApiPlugin(getOpenApiOptions()))
 
+                // The WebView sends JPEG frames of hundreds of KB, which cannot be compressed any further. Phones answered
+                // such a compressed, fragmented message with a protocol error (close code 1002), so do not offer the extension.
+                config.jetty.modifyWebSocketServletFactory { factory ->
+                    val removed = runCatching { factory.availableExtensionNames.remove("permessage-deflate") }
+                    logger.info { "WebSocket compression disabled: $removed" }
+                }
+
                 var connectorAdded = false
                 config.jetty.modifyServer { server ->
                     if (!connectorAdded) {
