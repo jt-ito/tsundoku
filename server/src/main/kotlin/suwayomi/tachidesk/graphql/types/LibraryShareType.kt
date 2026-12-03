@@ -6,6 +6,32 @@ enum class LibraryShareScope { LIBRARY, CATEGORIES }
 
 enum class LibraryShareStatus { PENDING, ACCEPTED, DECLINED, CANCELLED }
 
+enum class LibraryShareEventKind {
+    REQUESTED,
+    ACCEPTED,
+    DECLINED,
+    CANCELLED,
+    STOPPED,
+    REMOVED,
+    EDIT_PROPOSED,
+    EDIT_ACCEPTED,
+    EDIT_DECLINED,
+    EDIT_CANCELLED,
+    SYNCED,
+}
+
+data class LibraryShareEventType(
+    val kind: LibraryShareEventKind,
+    val shareId: Int,
+    /** the name of the other account of the share */
+    val username: String,
+    /** the current account did it itself, e.g. in another tab */
+    val own: Boolean,
+    /** manga added to and removed from the recipient's library, only set for ACCEPTED and SYNCED */
+    val addedMangas: Int,
+    val removedMangas: Int,
+)
+
 data class LibraryShareType(
     val id: Int,
     /** true when the current account is the one who has to answer */

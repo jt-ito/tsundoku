@@ -67,6 +67,7 @@ import suwayomi.tachidesk.graphql.subscriptions.DataChangedSubscription
 import suwayomi.tachidesk.graphql.subscriptions.DownloadSubscription
 import suwayomi.tachidesk.graphql.subscriptions.ExtensionSubscription
 import suwayomi.tachidesk.graphql.subscriptions.InfoSubscription
+import suwayomi.tachidesk.graphql.subscriptions.LibraryShareSubscription
 import suwayomi.tachidesk.graphql.subscriptions.SyncSubscription
 import suwayomi.tachidesk.graphql.subscriptions.UpdateSubscription
 import kotlin.reflect.KClass
@@ -156,6 +157,7 @@ object GraphQLSchemaProvider {
                         TopLevelObject(DownloadSubscription()),
                         TopLevelObject(ExtensionSubscription()),
                         TopLevelObject(InfoSubscription()),
+                        TopLevelObject(LibraryShareSubscription()),
                         TopLevelObject(SyncSubscription()),
                         TopLevelObject(UpdateSubscription()),
                     ),

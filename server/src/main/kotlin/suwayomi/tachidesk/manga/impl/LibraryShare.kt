@@ -7,6 +7,10 @@ package suwayomi.tachidesk.manga.impl
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
@@ -73,6 +77,77 @@ object LibraryShare {
         val proposedBy: Int?,
     )
 
+    enum class EventKind {
+        REQUESTED,
+        ACCEPTED,
+        DECLINED,
+        CANCELLED,
+        STOPPED,
+        REMOVED,
+        EDIT_PROPOSED,
+        EDIT_ACCEPTED,
+        EDIT_DECLINED,
+        EDIT_CANCELLED,
+        SYNCED,
+    }
+
+    /** Something happened to a share, told to one of its two accounts. */
+    data class Event(
+        /** the account that is told */
+        val userId: Int,
+        val kind: EventKind,
+        val shareId: Int,
+        /** the name of the other account of the share */
+        val username: String,
+        /** the account that is told did it itself (its other tabs and devices only refresh) */
+        val own: Boolean,
+        val addedMangas: Int = 0,
+        val removedMangas: Int = 0,
+    )
+
+    // ponytail: events are not stored, a client that is not connected asks for the shares again when it loads
+    private val eventFlow = MutableSharedFlow<Event>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    val events: SharedFlow<Event> = eventFlow.asSharedFlow()
+
+    private data class Parties(
+        val senderId: Int,
+        val senderName: String,
+        val recipientId: Int,
+        val recipientName: String,
+    )
+
+    private fun partiesOf(shareId: Int): Parties? =
+        transaction {
+            LibraryShareTable.selectAll().where { LibraryShareTable.id eq shareId }.firstOrNull()?.let { row ->
+                val senderId = row[LibraryShareTable.sender].value
+                val recipientId = row[LibraryShareTable.recipient].value
+
+                fun nameOf(id: Int) = UserTable.selectAll().where { UserTable.id eq id }.first()[UserTable.username]
+                Parties(senderId, nameOf(senderId), recipientId, nameOf(recipientId))
+            }
+        }
+
+    /** Tells both accounts. Only call it after the change was committed, they ask for the data right away. */
+    private fun tell(
+        parties: Parties?,
+        shareId: Int,
+        actorId: Int,
+        kind: EventKind,
+        added: Int = 0,
+        removed: Int = 0,
+    ) {
+        if (parties == null) return
+        eventFlow.tryEmit(Event(parties.senderId, kind, shareId, parties.recipientName, parties.senderId == actorId, added, removed))
+        eventFlow.tryEmit(Event(parties.recipientId, kind, shareId, parties.senderName, parties.recipientId == actorId, added, removed))
+    }
+
+    private fun tell(
+        shareId: Int,
+        actorId: Int,
+        kind: EventKind,
+    ) = tell(partiesOf(shareId), shareId, actorId, kind)
+
     private fun ResultRow.categoryIdList() = this[LibraryShareTable.categoryIds].split(",").mapNotNull { it.toIntOrNull() }
 
     /**
@@ -97,6 +172,18 @@ object LibraryShare {
         synced: Boolean = false,
         pairedWith: Int? = null,
         mirror: Boolean = false,
+    ): Int =
+        transaction { insert(senderId, recipientUsername, scope, categoryIds, synced, pairedWith, mirror) }
+            .also { tell(it, senderId, EventKind.REQUESTED) }
+
+    private fun insert(
+        senderId: Int,
+        recipientUsername: String,
+        scope: Scope,
+        categoryIds: List<Int>,
+        synced: Boolean,
+        pairedWith: Int?,
+        mirror: Boolean,
     ): Int =
         transaction {
             require(!mirror || synced) { "One for one needs a synced share" }
@@ -171,12 +258,18 @@ object LibraryShare {
     fun cancel(
         shareId: Int,
         userId: Int,
-    ) = finish(shareId, Status.CANCELLED) { it[LibraryShareTable.sender].value == userId }
+    ) {
+        finish(shareId, Status.CANCELLED) { it[LibraryShareTable.sender].value == userId }
+        tell(shareId, userId, EventKind.CANCELLED)
+    }
 
     fun decline(
         shareId: Int,
         userId: Int,
-    ) = finish(shareId, Status.DECLINED) { it[LibraryShareTable.recipient].value == userId }
+    ) {
+        finish(shareId, Status.DECLINED) { it[LibraryShareTable.recipient].value == userId }
+        tell(shareId, userId, EventKind.DECLINED)
+    }
 
     /**
      * Copies what the sender shares into the recipient's account. Returns the number of manga added.
@@ -189,13 +282,13 @@ object LibraryShare {
     ): Int =
         transaction {
             val row = pending(shareId) { it[LibraryShareTable.recipient].value == userId }
-            val added = deliver(row)
+            val added = deliver(row).added
             markDone(shareId, Status.ACCEPTED)
             LibraryShareTable.update({ LibraryShareTable.id eq shareId }) {
                 it[LibraryShareTable.autoSync] = autoSync && row[LibraryShareTable.synced]
             }
             added
-        }
+        }.also { tell(partiesOf(shareId), shareId, userId, EventKind.ACCEPTED, added = it) }
 
     /** The latest two way request that answers this share, if any. A declined or cancelled one can be asked again. */
     private fun twoWayRequestOf(shareId: Int): ResultRow? =
@@ -239,8 +332,8 @@ object LibraryShare {
                     emptyList()
                 }
             val senderName = UserTable.selectAll().where { UserTable.id eq row[LibraryShareTable.sender].value }.first()[UserTable.username]
-            create(userId, senderName, scope, ownIds, synced = true, pairedWith = shareId, mirror = row[LibraryShareTable.mirror])
-        }
+            insert(userId, senderName, scope, ownIds, synced = true, pairedWith = shareId, mirror = row[LibraryShareTable.mirror])
+        }.also { tell(it, userId, EventKind.REQUESTED) }
 
     private fun activeSynced(
         shareId: Int,
@@ -266,7 +359,11 @@ object LibraryShare {
     fun syncNow(
         shareId: Int,
         userId: Int,
-    ): Int = transaction { deliver(activeSynced(shareId, userId)) }
+    ): Int {
+        val delivery = transaction { deliver(activeSynced(shareId, userId)) }
+        if (delivery.changed) tell(partiesOf(shareId), shareId, userId, EventKind.SYNCED, delivery.added, delivery.removed)
+        return delivery.added
+    }
 
     /** The sender stops syncing, what was copied stays with the recipient. */
     private fun stopSync(
@@ -279,7 +376,7 @@ object LibraryShare {
             it[synced] = false
             it[LibraryShareTable.autoSync] = false
         }
-    }
+    }.also { tell(shareId, userId, EventKind.STOPPED) }
 
     private fun acceptedShareOf(
         shareId: Int,
@@ -312,7 +409,7 @@ object LibraryShare {
             it[proposedMirror] = mirror
             it[proposedBy] = userId
         }
-    }
+    }.also { tell(shareId, userId, EventKind.EDIT_PROPOSED) }
 
     private fun clearProposal(shareId: Int) {
         LibraryShareTable.update({ LibraryShareTable.id eq shareId }) {
@@ -342,7 +439,7 @@ object LibraryShare {
             }
         }
         clearProposal(shareId)
-    }
+    }.also { tell(shareId, userId, if (accept) EventKind.EDIT_ACCEPTED else EventKind.EDIT_DECLINED) }
 
     /** The account that proposed a change takes it back. */
     fun cancelEdit(
@@ -352,7 +449,7 @@ object LibraryShare {
         val row = acceptedShareOf(shareId, userId)
         require(row[LibraryShareTable.proposedBy] == userId) { "Only the account that proposed the change can take it back" }
         clearProposal(shareId)
-    }
+    }.also { tell(shareId, userId, EventKind.EDIT_CANCELLED) }
 
     /**
      * Deletes a share that is not waiting for an answer. Syncing ends right away for both accounts, what was copied
@@ -361,13 +458,17 @@ object LibraryShare {
     fun remove(
         shareId: Int,
         userId: Int,
-    ) = transaction {
-        val row = LibraryShareTable.selectAll().where { LibraryShareTable.id eq shareId }.firstOrNull()
-        require(row != null && (row[LibraryShareTable.sender].value == userId || row[LibraryShareTable.recipient].value == userId)) {
-            "Unknown share"
-        }
-        require(row[LibraryShareTable.status] != Status.PENDING.name) { "Answer or cancel the request first" }
-        LibraryShareTable.deleteWhere { LibraryShareTable.id eq shareId }
+    ) {
+        val parties =
+            transaction {
+                val row = LibraryShareTable.selectAll().where { LibraryShareTable.id eq shareId }.firstOrNull()
+                require(row != null && (row[LibraryShareTable.sender].value == userId || row[LibraryShareTable.recipient].value == userId)) {
+                    "Unknown share"
+                }
+                require(row[LibraryShareTable.status] != Status.PENDING.name) { "Answer or cancel the request first" }
+                partiesOf(shareId).also { LibraryShareTable.deleteWhere { LibraryShareTable.id eq shareId } }
+            }
+        tell(parties, shareId, userId, EventKind.REMOVED)
     }
 
     /** Pending shares are cancelled, a share that is already accepted just stops syncing. */
@@ -440,9 +541,14 @@ object LibraryShare {
             }.getOrDefault(emptyList())
         shareIds.forEach { id ->
             runCatching {
-                transaction {
-                    val row = LibraryShareTable.selectAll().where { LibraryShareTable.id eq id }.first()
-                    deliver(row)
+                val delivery =
+                    transaction {
+                        val row = LibraryShareTable.selectAll().where { LibraryShareTable.id eq id }.first()
+                        deliver(row)
+                    }
+                if (delivery.changed) {
+                    val parties = partiesOf(id)
+                    if (parties != null) tell(parties, id, parties.senderId, EventKind.SYNCED, delivery.added, delivery.removed)
                 }
             }
         }
@@ -653,7 +759,26 @@ object LibraryShare {
      * to a category of their own, is left alone until the sender changes that manga again. Reading state is never
      * copied. Returns the number of manga added.
      */
-    private fun deliver(row: ResultRow): Int {
+    private data class Delivery(
+        /** manga added to the recipient's library */
+        val added: Int,
+        /** manga that left the shared set */
+        val removed: Int,
+        /** anything the two accounts see was changed */
+        val changed: Boolean,
+    )
+
+    /** the categories (names and order) of the accounts, to notice what one for one changed */
+    private fun categoryState(vararg userIds: Int) =
+        userIds.map { userId ->
+            CategoryTable
+                .selectAll()
+                .where { CategoryTable.ownedBy(userId) }
+                .orderBy(CategoryTable.id to SortOrder.ASC)
+                .map { Triple(it[CategoryTable.id].value, it[CategoryTable.name], it[CategoryTable.order]) }
+        }
+
+    private fun deliver(row: ResultRow): Delivery {
         val shareId = row[LibraryShareTable.id].value
         val userId = row[LibraryShareTable.recipient].value
         val senderId = row[LibraryShareTable.sender].value
@@ -685,6 +810,8 @@ object LibraryShare {
         val previousLinks = deliveredLinks(shareId)
         val addedLinks = currentLinks - previousLinks
         val removedLinks = previousLinks - currentLinks
+
+        val categoriesBefore = categoryState(senderId, userId)
 
         val now = Instant.now().epochSecond
         val recipientCategories = CategoryTable.selectAll().where { CategoryTable.ownedBy(userId) and (CategoryTable.id neq 0) }.toList()
@@ -855,7 +982,13 @@ object LibraryShare {
         markDeliveredLinks(shareId, addedLinks)
         unmarkDeliveredLinks(shareId, removedLinks)
         LibraryShareTable.update({ LibraryShareTable.id eq shareId }) { it[lastSyncedAt] = now }
-        return added
+        val changed =
+            added > 0 ||
+                removedManga.isNotEmpty() ||
+                addedLinks.isNotEmpty() ||
+                removedLinks.isNotEmpty() ||
+                categoryState(senderId, userId) != categoriesBefore
+        return Delivery(added, removedManga.size, changed)
     }
 
     private fun pending(

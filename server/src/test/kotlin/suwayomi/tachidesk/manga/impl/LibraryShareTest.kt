@@ -1,5 +1,9 @@
 package suwayomi.tachidesk.manga.impl
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.jetbrains.exposed.v1.core.DatabaseConfig
 import org.jetbrains.exposed.v1.core.ExperimentalKeywordApi
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
@@ -69,6 +73,31 @@ class LibraryShareTest : ApplicationTest() {
     private fun libraryOf(userId: Int) =
         transaction {
             UserMangaTable.selectAll().where { (UserMangaTable.user eq userId) and (UserMangaTable.inLibrary eq true) }.count()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `share events reach only the two accounts of the share, with who did it`() =
+        runBlocking {
+            addToLibrary(createLibraryManga("a"))
+            val seen = mutableListOf<LibraryShare.Event>()
+            val job = launch(UnconfinedTestDispatcher()) { LibraryShare.events.collect { seen += it } }
+
+            val shareId = LibraryShare.create(sender.id, recipient.username, LibraryShare.Scope.LIBRARY, emptyList(), synced = true)
+            LibraryShare.accept(shareId, recipient.id)
+            LibraryShare.syncNow(shareId, recipient.id) // nothing new: no event
+            addToLibrary(createLibraryManga("b"))
+            LibraryShare.syncNow(shareId, recipient.id)
+            job.cancel()
+
+            val kinds = listOf(LibraryShare.EventKind.REQUESTED, LibraryShare.EventKind.ACCEPTED, LibraryShare.EventKind.SYNCED)
+            val toRecipient = seen.filter { it.userId == recipient.id }
+            assertEquals(kinds, toRecipient.map { it.kind })
+            assertEquals(listOf(false, true, true), toRecipient.map { it.own })
+            assertEquals(kinds, seen.filter { it.userId == sender.id }.map { it.kind })
+            assertEquals(setOf(sender.id, recipient.id), seen.map { it.userId }.toSet())
+            assertEquals(sender.username, toRecipient.first().username)
+            assertEquals(1, toRecipient.last().addedMangas)
         }
 
     @Test
