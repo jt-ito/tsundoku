@@ -16,16 +16,14 @@ import kotlinx.coroutines.flow.onCompletion
 import org.eclipse.jetty.websocket.core.CloseStatus
 import suwayomi.tachidesk.graphql.server.toGraphQLContext
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 
 internal class ApolloSubscriptionSessionState {
-    // Operations are saved by web socket session id, then operation id
-    internal val activeOperations = ConcurrentHashMap<String, Job>()
+    // Operations are saved by web socket session id, then operation id: clients choose their operation ids, so two
+    // connections can use the same one
+    private val activeOperations = ConcurrentHashMap<String, ConcurrentHashMap<String, Job>>()
 
     // The graphQL context is saved by web socket session id
     private val cachedGraphQLContext = ConcurrentHashMap<String, GraphQLContext>()
-
-    private val sessionToOperationId = ConcurrentHashMap<String, CopyOnWriteArrayList<String>>()
 
     /**
      * Save the context created from the factory and possibly updated in the onConnect hook.
@@ -51,14 +49,13 @@ internal class ApolloSubscriptionSessionState {
      * These messages will be stopped on [stopOperation].
      */
     fun saveOperation(
-        context: WsContext,
+        sessionId: String,
         operationMessage: SubscriptionOperationMessage,
         subscription: Job,
     ) {
         val id = operationMessage.id
         if (id != null) {
-            activeOperations[id] = subscription
-            sessionToOperationId.getOrPut(context.sessionId()) { CopyOnWriteArrayList() } += id
+            activeOperations.getOrPut(sessionId) { ConcurrentHashMap() }[id] = subscription
         }
     }
 
@@ -66,9 +63,12 @@ internal class ApolloSubscriptionSessionState {
      * Send the [GQL_COMPLETE] message.
      * This can happen when the publisher finishes or if the client manually sends the stop message.
      */
-    fun completeOperation(operationMessage: SubscriptionOperationMessage): Flow<SubscriptionOperationMessage> {
+    fun completeOperation(
+        sessionId: String,
+        operationMessage: SubscriptionOperationMessage,
+    ): Flow<SubscriptionOperationMessage> {
         return getCompleteMessage()
-            .onCompletion { removeActiveOperation(operationMessage.id ?: return@onCompletion) }
+            .onCompletion { removeActiveOperation(sessionId, operationMessage.id ?: return@onCompletion) }
     }
 
     private fun getCompleteMessage(): Flow<SubscriptionOperationMessage> = emptyFlow()
@@ -76,8 +76,11 @@ internal class ApolloSubscriptionSessionState {
     /**
      * Remove active running subscription from the cache and cancel if needed
      */
-    private fun removeActiveOperation(id: String) {
-        activeOperations.remove(id)?.cancel()
+    private fun removeActiveOperation(
+        sessionId: String,
+        id: String,
+    ) {
+        activeOperations[sessionId]?.remove(id)?.cancel()
     }
 
     /**
@@ -87,15 +90,20 @@ internal class ApolloSubscriptionSessionState {
         context: WsContext,
         code: CloseStatus,
     ) {
-        sessionToOperationId.remove(context.sessionId())?.forEach {
-            removeActiveOperation(it)
-        }
+        cancelOperations(context.sessionId())
         cachedGraphQLContext.remove(context.sessionId())
         context.closeSession(code)
+    }
+
+    fun cancelOperations(sessionId: String) {
+        activeOperations.remove(sessionId)?.values?.forEach { it.cancel() }
     }
 
     /**
      * Looks up the operation for the client, to check if it already exists
      */
-    fun doesOperationExist(operationMessage: SubscriptionOperationMessage): Boolean = activeOperations.containsKey(operationMessage.id)
+    fun doesOperationExist(
+        sessionId: String,
+        operationMessage: SubscriptionOperationMessage,
+    ): Boolean = activeOperations[sessionId]?.containsKey(operationMessage.id ?: return false) == true
 }

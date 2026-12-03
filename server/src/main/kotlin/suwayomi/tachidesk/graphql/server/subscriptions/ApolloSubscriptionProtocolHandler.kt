@@ -84,10 +84,10 @@ class ApolloSubscriptionProtocolHandler(
             when (operationMessage.type) {
                 GQL_CONNECTION_INIT.type -> onInit(operationMessage, context)
                 GQL_SUBSCRIBE.type -> startSubscription(operationMessage, context)
-                GQL_COMPLETE.type -> onComplete(operationMessage)
+                GQL_COMPLETE.type -> onComplete(operationMessage, context)
                 GQL_PING.type -> onPing()
                 GQL_PONG.type -> emptyFlow()
-                else -> onUnknownOperation(operationMessage)
+                else -> onUnknownOperation(operationMessage, context)
             }
         } catch (exception: Exception) {
             onException(exception)
@@ -115,7 +115,7 @@ class ApolloSubscriptionProtocolHandler(
             return flowOf(basicConnectionErrorMessage)
         }
 
-        if (sessionState.doesOperationExist(operationMessage)) {
+        if (sessionState.doesOperationExist(context.sessionId(), operationMessage)) {
             sessionState.terminateSession(context, CloseStatus(4409, "Subscriber for ${operationMessage.id} already exists"))
             logger.info { "Already subscribed to operation ${operationMessage.id} for session ${context.sessionId()}" }
             return emptyFlow()
@@ -139,12 +139,12 @@ class ApolloSubscriptionProtocolHandler(
                     } else {
                         SubscriptionOperationMessage(type = GQL_NEXT.type, id = operationMessage.id, payload = it)
                     }
-                }.onCompletion { if (it == null) emitAll(onComplete(operationMessage)) }
-                .onStart { sessionState.saveOperation(context, operationMessage, currentCoroutineContext().job) }
+                }.onCompletion { if (it == null) emitAll(onComplete(operationMessage, context)) }
+                .onStart { sessionState.saveOperation(context.sessionId(), operationMessage, currentCoroutineContext().job) }
         } catch (exception: Exception) {
             logger.error(exception) { "Error running graphql subscription" }
             // Do not terminate the session, just stop the operation messages
-            sessionState.completeOperation(operationMessage)
+            sessionState.completeOperation(context.sessionId(), operationMessage)
             return flowOf(SubscriptionOperationMessage(type = GQL_ERROR.type, id = operationMessage.id))
         }
     }
@@ -184,8 +184,10 @@ class ApolloSubscriptionProtocolHandler(
     /**
      * Called with the publisher has completed on its own.
      */
-    private fun onComplete(operationMessage: SubscriptionOperationMessage): Flow<SubscriptionOperationMessage> =
-        sessionState.completeOperation(operationMessage)
+    private fun onComplete(
+        operationMessage: SubscriptionOperationMessage,
+        context: WsContext,
+    ): Flow<SubscriptionOperationMessage> = sessionState.completeOperation(context.sessionId(), operationMessage)
 
     private fun onPing(): Flow<SubscriptionOperationMessage> = flowOf(pongMessage)
 
@@ -195,9 +197,12 @@ class ApolloSubscriptionProtocolHandler(
         return emptyFlow()
     }
 
-    private fun onUnknownOperation(operationMessage: SubscriptionOperationMessage): Flow<SubscriptionOperationMessage> {
+    private fun onUnknownOperation(
+        operationMessage: SubscriptionOperationMessage,
+        context: WsContext,
+    ): Flow<SubscriptionOperationMessage> {
         logger.error { "Unknown subscription operation $operationMessage" }
-        sessionState.completeOperation(operationMessage)
+        sessionState.completeOperation(context.sessionId(), operationMessage)
         return emptyFlow()
     }
 
