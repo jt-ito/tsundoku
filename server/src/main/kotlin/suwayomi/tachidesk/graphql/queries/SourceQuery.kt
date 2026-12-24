@@ -42,6 +42,7 @@ import suwayomi.tachidesk.graphql.server.primitives.greaterNotUnique
 import suwayomi.tachidesk.graphql.server.primitives.lessNotUnique
 import suwayomi.tachidesk.graphql.types.SourceNodeList
 import suwayomi.tachidesk.graphql.types.SourceType
+import suwayomi.tachidesk.manga.impl.SourceHealth
 import suwayomi.tachidesk.manga.model.dataclass.ContentWarning
 import suwayomi.tachidesk.manga.model.table.SourceTable
 import suwayomi.tachidesk.server.JavalinSetup.future
@@ -53,6 +54,10 @@ class SourceQuery {
         dataFetchingEnvironment: DataFetchingEnvironment,
         id: Long,
     ): CompletableFuture<SourceType> = dataFetchingEnvironment.getValueFromDataLoader("SourceDataLoader", id)
+
+    /** Which of these sources have a site that is not answering (checked at most every ten minutes). */
+    @RequireAuth
+    fun downSources(ids: List<Long>): CompletableFuture<List<Long>> = future { SourceHealth.getDownSourceIds(ids) }
 
     enum class SourceOrderBy(
         override val column: Column<*>,
