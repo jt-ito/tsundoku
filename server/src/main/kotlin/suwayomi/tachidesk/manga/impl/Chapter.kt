@@ -27,6 +27,7 @@ import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.statements.BatchUpdateStatement
 import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
+import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.statements.toExecutable
@@ -45,6 +46,7 @@ import suwayomi.tachidesk.manga.model.table.ChapterMetaTable
 import suwayomi.tachidesk.manga.model.table.ChapterTable
 import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.PageTable
+import suwayomi.tachidesk.manga.model.table.UserChapterTable
 import suwayomi.tachidesk.manga.model.table.toDataClass
 import suwayomi.tachidesk.server.serverConfig
 import java.time.Instant
@@ -106,6 +108,42 @@ object Chapter {
                 .orderBy(ChapterTable.sourceOrder to SortOrder.DESC)
                 .map {
                     ChapterTable.toDataClass(it)
+                }
+        }
+    }
+
+    /**
+     * A source can give a chapter a new address, which makes it a new chapter here. Each account's progress moves to
+     * the chapter with the same number (of the same scanlator, if that one still exists).
+     */
+    private fun carryOverProgress(
+        progress: List<ResultRow>,
+        deleted: List<ChapterDataClass>,
+        inserted: List<ChapterDataClass>,
+    ) {
+        if (progress.isEmpty()) return
+
+        val progressByChapter = progress.groupBy { it[UserChapterTable.chapter].value }
+        val deletedByNumber = deleted.filter { it.chapterNumber >= 0f }.groupBy { it.chapterNumber }
+
+        inserted.forEach { chapter ->
+            val sameNumber = deletedByNumber[chapter.chapterNumber] ?: return@forEach
+            val previous = sameNumber.filter { it.scanlator == chapter.scanlator }.ifEmpty { sameNumber }
+
+            previous
+                .flatMap { progressByChapter[it.id].orEmpty() }
+                .groupBy { it[UserChapterTable.user] }
+                .forEach { (userId, rows) ->
+                    val latest = rows.maxBy { it[UserChapterTable.lastReadAt] }
+                    UserChapterTable.insert {
+                        it[user] = userId
+                        it[UserChapterTable.chapter] = EntityID(chapter.id, ChapterTable)
+                        it[isRead] = rows.any { row -> row[UserChapterTable.isRead] }
+                        it[isBookmarked] = rows.any { row -> row[UserChapterTable.isBookmarked] }
+                        it[lastPageRead] = latest[UserChapterTable.lastPageRead]
+                        it[lastPageOffset] = latest[UserChapterTable.lastPageOffset]
+                        it[lastReadAt] = latest[UserChapterTable.lastReadAt]
+                    }
                 }
         }
     }
@@ -238,6 +276,14 @@ object Chapter {
             // we got some clean up due
             if (chaptersIdsToDelete.isNotEmpty()) {
                 DownloadManager.dequeue(chaptersIdsToDelete)
+            }
+            // read before deleting: every account's progress goes away with its chapter
+            val progressOfDeleted =
+                UserChapterTable
+                    .selectAll()
+                    .where { UserChapterTable.chapter inList chaptersIdsToDelete }
+                    .toList()
+            if (chaptersIdsToDelete.isNotEmpty()) {
                 PageTable.deleteWhere { chapter inList chaptersIdsToDelete }
                 ChapterTable.deleteWhere { id inList chaptersIdsToDelete }
             }
@@ -276,6 +322,8 @@ object Chapter {
                         }.map { ChapterTable.toDataClass(it) }
 
                 insertedChapters.forEach { insertedChapterIds.add(it.id) }
+
+                carryOverProgress(progressOfDeleted, chaptersInDb.filter { it.id in chaptersIdsToDelete }, insertedChapters)
 
                 val chaptersToPreserveDownload =
                     insertedChapters.filter { chapter ->
