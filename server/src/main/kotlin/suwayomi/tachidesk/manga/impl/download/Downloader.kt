@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -47,7 +48,14 @@ class Downloader(
     private val onDownloadFinished: () -> Unit,
 ) {
     companion object {
-        private const val MAX_RETRIES = 3
+        private const val MAX_RETRIES = 6
+
+        // A source that answers with an error (a 500, a rate limit) needs time: wait before the next try and wait twice
+        // as long each time (5s, 10s, 20s, 40s, 80s) instead of asking again right away and failing the whole queue.
+        private const val RETRY_DELAY_MS = 5_000L
+        private const val MAX_RETRY_DELAY_MS = 5 * 60_000L
+
+        fun getRetryDelayMs(tries: Int): Long = (RETRY_DELAY_MS shl (tries - 1).coerceIn(0, 16)).coerceAtMost(MAX_RETRY_DELAY_MS)
     }
 
     private val logger = KotlinLogging.logger("${Downloader::class.java.name} source($sourceId)")
@@ -207,6 +215,11 @@ class Downloader(
                 if (download.tries >= MAX_RETRIES) {
                     download.state = Error
                     notify(false, ERROR, download)
+                } else {
+                    val retryDelay = getRetryDelayMs(download.tries)
+                    downloadLogger.info { "waiting ${retryDelay / 1000}s before trying again (try ${download.tries + 1} of $MAX_RETRIES)" }
+                    // pages that were downloaded are kept, so the next try continues where this one stopped
+                    delay(retryDelay)
                 }
             }
         }
