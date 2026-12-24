@@ -150,8 +150,9 @@ jobs:
             version="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.runtime.version = //p')"
             version="${version%-LTS}"
             mkdir mac-jdk
+            # from Temurin's GitHub releases: api.adoptium.net has refused requests (403) before
             curl -fsSL --retry 3 -o mac-jdk.tar.gz \
-              "https://api.adoptium.net/v3/binary/version/jdk-${version/+/%2B}/mac/aarch64/jdk/hotspot/normal/eclipse"
+              "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${version/+/%2B}/OpenJDK21U-jdk_aarch64_mac_hotspot_${version/+/_}.tar.gz"
             tar -xzf mac-jdk.tar.gz -C mac-jdk --strip-components=1
             jmods=mac-jdk/Contents/Home/jmods
             have="$(ls "$jmods" | sed 's/\.jmod$//')"
