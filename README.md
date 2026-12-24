@@ -1,13 +1,60 @@
 <h1><img src="docs/images/icon.svg" alt="" width="40" align="top"> tsundoku</h1>
 
-A self-hosted manga reader server that runs [Mihon (Tachiyomi)](https://mihon.app/) extensions, with accounts, a first-run setup flow, a built-in PostgreSQL option and a faster in-app WebView.
+A self-hosted manga and manhwa reader that runs [Mihon (Tachiyomi)](https://mihon.app/) extensions. Your library lives on your own server, you read it from any browser or phone, and everyone in the house gets their own account.
 
-**tsundoku is a fork of [Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server).** It keeps Suwayomi's extension support, library, downloads, backups, trackers and APIs, and adds the features below. The web interface lives in [tsundoku-WebUI](https://github.com/jt-ito/tsundoku-WebUI), a fork of [Suwayomi-WebUI](https://github.com/Suwayomi/Suwayomi-WebUI).
+**tsundoku is a fork of [Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server).** It keeps Suwayomi's extension support, library, downloads, backups, trackers and APIs. The web interface is [tsundoku-WebUI](https://github.com/jt-ito/tsundoku-WebUI), a fork of [Suwayomi-WebUI](https://github.com/Suwayomi/Suwayomi-WebUI).
 
 > [!NOTE]
 > This is an independent fork maintained by one person. It is not affiliated with the Suwayomi project, and Suwayomi's own support channels do not cover it. Please report problems here.
 
+![The Home page: the series you are reading and the newest chapters](docs/images/screenshots/home.jpg)
+
+| Library | Series |
+| --- | --- |
+| ![Library grid of series covers](docs/images/screenshots/library.jpg) | ![A series page with its chapter list](docs/images/screenshots/series.jpg) |
+
+**Categories:** sort your library into your own groups, listed in the sidebar with their counts.
+
+![The library split into categories](docs/images/screenshots/library-categories.jpg)
+
+| Reader | On a phone |
+| --- | --- |
+| <img src="docs/images/screenshots/reader.jpg" alt="The reader showing a page" width="640"> | <img src="docs/images/screenshots/phone.jpg" alt="The Home page on a phone" width="240"> |
+
+| Reader controls | Reader settings |
+| --- | --- |
+| ![The reader with its side panel open](docs/images/screenshots/reader-controls.jpg) | ![The reader settings dialog](docs/images/screenshots/reader-settings.jpg) |
+
+| Sources | Extensions |
+| --- | --- |
+| ![The list of installed sources](docs/images/screenshots/sources.jpg) | ![Extensions available to install](docs/images/screenshots/extensions.jpg) |
+
+<details>
+<summary><b>More screenshots:</b> activity, downloads, settings and accounts</summary>
+<br>
+
+**Activity**
+
+![New chapters on the Activity page](docs/images/screenshots/activity.jpg)
+
+**Downloads**
+
+![Downloaded chapters](docs/images/screenshots/downloads.jpg)
+
+**Settings**
+
+![The Settings page](docs/images/screenshots/settings.jpg)
+
+**Accounts**
+
+![The account switcher with two accounts](docs/images/screenshots/accounts.jpg)
+
+</details>
+
+<sub>The screenshots use a demo library. Cover art belongs to its respective authors and publishers. The pages are placeholder art, and the sources and extensions are made up.</sub>
+
 ## Table of contents
+- [Features](#features)
 - [What is different from Suwayomi](#what-is-different-from-suwayomi)
 - [Getting started](#getting-started)
 - [First run and logging in](#first-run-and-logging-in)
@@ -19,6 +66,23 @@ A self-hosted manga reader server that runs [Mihon (Tachiyomi)](https://mihon.ap
 - [Moving over from Suwayomi](#moving-over-from-suwayomi)
 - [Development](#development)
 - [Credit and license](#credit-and-license)
+
+## Features
+
+**Reading**
+- **Home** puts the series you are in the middle of up front, with the newest chapters of your library below.
+- **Series pages** jump to a chapter as you type its number, or to the last one you read. Search, sort and filters stay in reach while you scroll.
+- **Reader** with a page preview on the progress slider and actions for the current page.
+- **Progress survives source updates**: when a source re-uploads its chapters, what you had read stays read.
+
+**Keeping a library healthy**
+- A source that keeps failing is marked as down, with a shortcut to move the series to another one.
+- Failed downloads are retried with increasing pauses.
+- Downloaded chapters have their own page, which can be sorted by series.
+
+**Anywhere**
+- Works on phones and can be installed as an app.
+- Themes that follow your account to every device.
 
 ## What is different from Suwayomi
 
