@@ -54,6 +54,7 @@ import android.webkit.WebViewRenderProcessClient
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import org.cef.CefClient
 import org.cef.CefSettings
 import org.cef.browser.CefBrowser
@@ -717,7 +718,11 @@ class KcefWebViewProvider(
         )
             {
                 Log.v(TAG, "JS returned: $it")
-                it?.let { handler.post { resultCallback?.onReceiveValue(it) } }
+                // Android's WebView.evaluateJavascript hands the result over JSON-encoded:
+                // strings as quoted JSON strings, undefined/null as "null". The keiyoushi
+                // WebView helpers parse the callback value as JSON, so do the same here.
+                val value = if (it == null) "null" else JsonPrimitive(it).toString()
+                handler.post { resultCallback?.onReceiveValue(value) }
             }
     }
 
