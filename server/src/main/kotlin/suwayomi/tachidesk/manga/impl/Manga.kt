@@ -60,6 +60,7 @@ import suwayomi.tachidesk.manga.model.table.MangaTable
 import suwayomi.tachidesk.manga.model.table.toDataClass
 import suwayomi.tachidesk.server.ApplicationDirs
 import uy.kohesive.injekt.injectLazy
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -221,8 +222,12 @@ object Manga {
                 it[MangaTable.status] = sManga.status
                 if (!sManga.thumbnail_url.isNullOrEmpty()) {
                     it[MangaTable.thumbnail_url] = sManga.thumbnail_url
-                    it[MangaTable.thumbnailUrlLastFetched] = Instant.now().epochSecond
-                    clearThumbnail(mangaId)
+                    // clear and bump the cache buster only when the cover URL really changed, otherwise every
+                    // library update wipes all covers and has to download them again
+                    if (sManga.thumbnail_url != mangaEntry[MangaTable.thumbnail_url]) {
+                        it[MangaTable.thumbnailUrlLastFetched] = Instant.now().epochSecond
+                        clearThumbnail(mangaId)
+                    }
                 }
 
                 it[MangaTable.realUrl] =
@@ -396,28 +401,45 @@ object Manga {
                 mangaEntry[MangaTable.thumbnail_url]
             } ?: throw NullPointerException("No thumbnail found")
 
-        return try {
-            source.client
-                .newCall(
-                    GET(thumbnailUrl, source.headers, cache = CacheControl.FORCE_NETWORK),
-                ).awaitSuccess()
-        } catch (e: HttpException) {
-            val tryToRefreshUrl =
-                !refreshUrl &&
-                    listOf(
-                        HttpStatus.GONE.code,
-                        HttpStatus.MOVED_PERMANENTLY.code,
-                        HttpStatus.NOT_FOUND.code,
-                        523, // (Cloudflare) Origin Is Unreachable
-                        522, // (Cloudflare) Connection timed out
-                    ).contains(e.code)
-            if (!tryToRefreshUrl) {
-                throw e
+        val response =
+            try {
+                source.client
+                    .newCall(
+                        GET(thumbnailUrl, source.headers, cache = CacheControl.FORCE_NETWORK),
+                    ).awaitSuccess()
+            } catch (e: HttpException) {
+                val tryToRefreshUrl =
+                    !refreshUrl &&
+                        listOf(
+                            HttpStatus.GONE.code,
+                            HttpStatus.MOVED_PERMANENTLY.code,
+                            HttpStatus.NOT_FOUND.code,
+                            523, // (Cloudflare) Origin Is Unreachable
+                            522, // (Cloudflare) Connection timed out
+                        ).contains(e.code)
+                if (!tryToRefreshUrl) {
+                    throw e
+                }
+
+                return fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true)
             }
 
-            fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true)
+        if (response.isImage()) {
+            return response
         }
+
+        // some sources put the manga page URL into thumbnail_url; that page answers with HTTP 200 and an HTML body,
+        // which would be stored as the cover forever
+        response.close()
+        if (refreshUrl) {
+            throw IOException("Thumbnail is not an image: $thumbnailUrl")
+        }
+
+        return fetchHttpSourceMangaThumbnail(source, mangaEntry, refreshUrl = true)
     }
+
+    private fun Response.isImage(): Boolean =
+        ImageUtil.findImageType { ByteArrayInputStream(peekBody(16).bytes()) } != null
 
     suspend fun fetchMangaThumbnail(mangaId: Int): Pair<InputStream, String> {
         val cacheSaveDir = applicationDirs.tempThumbnailCacheRoot
